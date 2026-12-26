@@ -27,9 +27,34 @@ cd trojan-compose
 ./setup.sh -d node.example.com -e you@example.com -y
 ```
 
-脚本会依次:检查/安装 Docker、生成 `.env`(随机密码)、检查域名解析和端口占用、在 ufw 已启用时放行 80/443、开启 BBR 并写入 `/etc/sysctl.d/99-bbr.conf`(开机仍生效)、拉取镜像并启动、最后输出 Clash Verge 配置(同时保存到 `clash.yaml`)。
+脚本会依次:检查/安装 Docker、生成 `.env`(随机密码)、检查域名解析和端口占用、在 ufw 已启用时放行 80/443、开启 BBR 并写入 `/etc/sysctl.d/99-bbr.conf`(开机仍生效)、拉取镜像并启动、输出 Clash Verge 配置(同时保存到 `clash.yaml`),最后输出 `trojan://` 导入链接和终端二维码(供 Shadowrocket 等手机客户端使用)。
 
 也可以手动部署:`cp .env.example .env`,编辑后执行 `docker compose up -d`。
+
+## 客户端配置
+
+### Shadowrocket(小火箭,iOS)
+
+Shadowrocket 原生支持 Trojan。`setup.sh` 部署完成后会在终端打印 `trojan://` 链接和二维码,有两种导入方式:
+
+1. **扫码**:打开 Shadowrocket,点右上角扫描图标,扫描终端里的二维码。
+2. **复制链接**:复制终端里的 `trojan://...` 链接,打开 Shadowrocket,它会提示从剪贴板添加节点。
+
+也可以手动添加:点右上角 `+`,类型选 `Trojan`,填入 `.env` 中的域名、端口和密码,SNI(Peer Name)填同一个域名,"允许不安全"保持关闭。
+
+链接格式:`trojan://<URL 编码的密码>@<域名>:<端口>?sni=<域名>#<备注>`。
+
+注意:
+
+- 链接和二维码里包含密码,不要截图外传。
+- 终端需使用等宽字体且窗口足够大,否则二维码可能错位无法识别。
+- 之后想再显示二维码,重新运行 `./setup.sh`(会沿用已有 `.env`),或手动执行 `qrencode -t ANSIUTF8 '<链接>'`。
+- 脚本通过 apt、dnf、yum 或 apk 自动安装 `qrencode`;安装失败时只输出链接,不影响部署。
+- 不建议把 `clash.yaml` 直接导入 Shadowrocket,它对 Clash 配置只能部分解析。
+
+### Clash Verge(电脑)
+
+把 `clash.yaml` 下载到本地(`scp 用户名@域名:/路径/clash.yaml ./`),在 Clash Verge 的"订阅"页新建 Local 配置并粘贴内容。
 
 ## 防火墙说明
 

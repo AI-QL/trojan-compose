@@ -65,9 +65,9 @@ fi
 
 # 4. 检查端口占用
 for p in 80 "$TROJAN_PORT"; do
-  if $SUDO ss -ltnH "sport = :$p" | grep -q .; then
+  if [ -n "$($SUDO ss -ltnH "sport = :$p" || true)" ]; then
     $SUDO ss -ltnp "sport = :$p" || true
-    if $DC ps -q 2>/dev/null | grep -q .; then
+    if [ -n "$($DC ps -q 2>/dev/null || true)" ]; then
       info "端口 $p 被本项目的容器占用,视为重复运行"
     else
       die "端口 $p 已被占用。如果是旧的 systemd trojan,请先: sudo systemctl disable --now trojan"
@@ -76,7 +76,7 @@ for p in 80 "$TROJAN_PORT"; do
 done
 
 # 5. 防火墙(仅在 ufw 已启用时放行)
-if command -v ufw >/dev/null && $SUDO ufw status | grep -q "Status: active"; then
+if command -v ufw >/dev/null && [ -n "$($SUDO ufw status | grep "Status: active" || true)" ]; then
   info "ufw 已启用,放行 80/tcp 与 $TROJAN_PORT/tcp"
   $SUDO ufw allow 80/tcp >/dev/null
   $SUDO ufw allow "$TROJAN_PORT"/tcp >/dev/null
@@ -103,7 +103,7 @@ fi
 tcp_probe() { timeout 5 bash -c "exec 3<>/dev/tcp/$1/$2" >/dev/null 2>&1; }
 if [ -n "$PUBLIC_IP" ]; then
   LISTENER=""
-  if ! $SUDO ss -ltnH "sport = :80" | grep -q .; then
+  if [ -z "$($SUDO ss -ltnH "sport = :80" || true)" ]; then
     if command -v python3 >/dev/null; then
       $SUDO python3 -c 'import socket,time
 s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
@@ -117,7 +117,7 @@ while time.time()<end:
       warn "未安装 python3,跳过 TCP 80 探测"
     fi
   fi
-  if $SUDO ss -ltnH "sport = :80" | grep -q .; then
+  if [ -n "$($SUDO ss -ltnH "sport = :80" || true)" ]; then
     if tcp_probe "$PUBLIC_IP" 80; then
       info "TCP 80 经公网 IP 自检可连通(证书签发/续期需要它)"
     else

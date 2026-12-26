@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# 一键部署 Trojan + TLS 服务端(docker compose)
+# 用法: ./setup.sh [-d 域名] [-e 邮箱] [-p 密码] [-y]
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+
+DOMAIN="${DOMAIN:-}"; EMAIL="${EMAIL:-}"; PASSWORD="${PASSWORD:-}"; ASSUME_YES=0
+while getopts "d:e:p:yh" opt; do
+  case $opt in
+    d) DOMAIN=$OPTARG ;;
+    e) EMAIL=$OPTARG ;;
+    p) PASSWORD=$OPTARG ;;
+    y) ASSUME_YES=1 ;;
+    *) sed -n '2,3p' "$0"; exit 0 ;;
+  esac
+done
+
+info() { printf '\033[1;34m[*]\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m[!]\033[0m %s\n' "$*"; }
+die()  { printf '\033[1;31m[x]\033[0m %s\n' "$*" >&2; exit 1; }
+confirm() {
+  [ "$ASSUME_YES" = 1 ] && return 0
+  read -r -p "$1 [y/N] " a; [[ $a =~ ^[Yy]$ ]]
+}
+SUDO=""; [ "$(id -u)" -ne 0 ] && SUDO="sudo"
+
+# 1. Docker
+if ! command -v docker >/dev/null; then
+  warn "未检测到 Docker"
+  confirm "是否用官方脚本 get.docker.com 安装 Docker?" || die "需要 Docker,已退出"
+  curl -fsSL https://get.docker.com | $SUDO sh
+fi
+DC="docker compose"
+if ! docker info >/dev/null 2>&1; then DC="$SUDO docker compose"; fi
+$DC version >/dev/null 2>&1 || die "需要 Docker Compose v2.23.1 或更高版本"
+
+# 2. 参数(已有 .env 则直接复用)
+if [ -f .env ]; then
+  info "发现已有 .env,沿用其中的配置"
+  set -a; . ./.env; set +a
+else
+  [ -n "$DOMAIN" ] || read -r -p "域名(A 记录需已指向本机): " DOMAIN
+  [ -n "$DOMAIN" ] || die "域名不能为空"
+  if [ -z "$EMAIL" ] && [ "$ASSUME_YES" = 0 ]; then read -r -p "邮箱(可选,用于证书到期提醒): " EMAIL; fi
+  [ -n "$PASSWORD" ] || PASSWORD=$(openssl rand -base64 18 | tr -d '/+=' | cut -c1-24)
+  umask 077
+  cat > .env <<EOT
+DOMAIN=$DOMAIN
+EMAIL=$EMAIL
+PASSWORD=$PASSWORD
+TROJAN_PORT=443
+ACME_SERVER=letsencrypt
+EOT
+  info "已生成 .env(权限 600)"
+fi
+TROJAN_PORT="${TROJAN_PORT:-443}"
+
+# 3. 检查域名解析
+PUBLIC_IP=$(curl -fsS -m 8 https://api.ipify.org 2>/dev/null || true)
+DNS_IP=$(getent ahostsv4 "$DOMAIN" 2>/dev/null | awk 'NR==1{print $1}' || true)
+if [ -n "$PUBLIC_IP" ] && [ "$DNS_IP" != "$PUBLIC_IP" ]; then
+  warn "域名 $DOMAIN 解析到 '${DNS_IP:-无}',本机公网 IP 是 $PUBLIC_IP"
+  confirm "解析不一致会导致证书签发失败,仍要继续吗?" || die "请先修改 DNS 解析"
+fi
+
+# 4. 检查端口占用
+for p in 80 "$TROJAN_PORT"; do
+  if $SUDO ss -ltnH "sport = :$p" | grep -q .; then
+    $SUDO ss -ltnp "sport = :$p" || true
+    if $DC ps -q 2>/dev/null | grep -q .; then
+      info "端口 $p 被本项目的容器占用,视为重复运行"
+    else
+      die "端口 $p 已被占用。如果是旧的 systemd trojan,请先: sudo systemctl disable --now trojan"
+    fi
+  fi
+done
+
+# 5. 防火墙(仅在 ufw 已启用时放行)
+if command -v ufw >/dev/null && $SUDO ufw status | grep -q "Status: active"; then
+  info "ufw 已启用,放行 80/tcp 与 $TROJAN_PORT/tcp"
+  $SUDO ufw allow 80/tcp >/dev/null
+  $SUDO ufw allow "$TROJAN_PORT"/tcp >/dev/null
+else
+  warn "ufw 未启用,跳过本机防火墙配置"
+fi
+
+# 6. 启动
+info "拉取镜像并启动"
+$DC pull
+$DC up -d
+
+info "等待证书签发与 trojan 启动(最长 3 分钟)"
+for _ in $(seq 1 36); do
+  state=$($DC ps --format '{{.Service}} {{.State}}' | awk '$1=="trojan"{print $2}')
+  [ "$state" = "running" ] && break
+  sleep 5
+done
+[ "${state:-}" = "running" ] || { $DC logs --tail 40 acme trojan; die "启动失败,请检查上方日志"; }
+
+# 7. 输出 Clash 配置
+umask 077
+cat > clash.yaml <<EOT
+mixed-port: 7897
+allow-lan: false
+mode: rule
+log-level: info
+
+proxies:
+  - name: trojan-node
+    type: trojan
+    server: $DOMAIN
+    port: $TROJAN_PORT
+    password: $PASSWORD
+    sni: $DOMAIN
+    udp: true
+    skip-cert-verify: false
+
+proxy-groups:
+  - name: PROXY
+    type: select
+    proxies:
+      - trojan-node
+      - DIRECT
+
+rule-providers:
+  direct-self:
+    type: inline
+    behavior: domain
+    payload:
+      - "+.$DOMAIN"
+  direct-cn-services:
+    type: inline
+    behavior: domain
+    payload:
+      - "+.tencent.com"
+      - "+.deepseek.com"
+      - "+.qq.com"
+      - "+.baidu.com"
+      - "+.aliyun.com"
+      - "+.bilibili.com"
+
+rules:
+  - RULE-SET,direct-self,DIRECT
+  - RULE-SET,direct-cn-services,DIRECT
+  - GEOIP,LAN,DIRECT
+  - GEOIP,CN,DIRECT
+  - MATCH,PROXY
+EOT
+
+echo
+info "部署完成。Clash Verge 配置已保存到 $PWD/clash.yaml:"
+echo "------------------------------------------------------------"
+cat clash.yaml
+echo "------------------------------------------------------------"
+info "把 clash.yaml 下载到本地: scp 用户名@$DOMAIN:$PWD/clash.yaml ./  ,在 Clash Verge「订阅」页新建 Local 配置并粘贴内容"
+warn "请确认云厂商安全组已放行 TCP 80 和 $TROJAN_PORT(ufw 管不到安全组)"
+info "查看日志: $DC logs -f    停止: $DC down"

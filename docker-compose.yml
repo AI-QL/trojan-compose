@@ -1,0 +1,103 @@
+name: trojan
+
+services:
+  # 把宿主机 TCP 拥塞控制改为 BBR(需要 privileged,会修改宿主机内核参数)
+  bbr:
+    image: alpine:3
+    privileged: true
+    network_mode: host
+    restart: unless-stopped
+    command:
+      - sh
+      - -c
+      - >
+        sysctl -w net.core.default_qdisc=fq net.ipv4.tcp_congestion_control=bbr
+        && sleep infinity
+
+  # 签发并自动续期证书。首次启动用 standalone 模式占用 80 端口完成验证
+  acme:
+    image: neilpang/acme.sh:latest
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?请在 .env 中设置 DOMAIN}
+      EMAIL: ${EMAIL:-}
+      ACME_SERVER: ${ACME_SERVER:-letsencrypt}
+    volumes:
+      - ./data/acme:/acme.sh
+      - ./data/certs:/certs
+    entrypoint:
+      - sh
+      - -c
+      - |
+        if [ ! -s /certs/fullchain.crt ]; then
+          acme.sh --issue --standalone -d "$$DOMAIN" --keylength ec-384 \
+            --server "$$ACME_SERVER" $${EMAIL:+--accountemail "$$EMAIL"} || [ $$? -eq 2 ] || exit 1
+          acme.sh --install-cert --ecc -d "$$DOMAIN" \
+            --fullchain-file /certs/fullchain.crt --key-file /certs/private.key || exit 1
+        fi
+        exec /entry.sh daemon
+    healthcheck:
+      test: ["CMD", "test", "-s", "/certs/fullchain.crt"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+
+  # Trojan 服务端。每 10 分钟检查证书,变化后发送 SIGHUP 让 trojan 重新加载
+  trojan:
+    image: trojangfw/trojan:latest
+    network_mode: host
+    restart: unless-stopped
+    depends_on:
+      acme:
+        condition: service_healthy
+    volumes:
+      - ./data/certs:/certs:ro
+    configs:
+      - source: trojan_config
+        target: /config/config.json
+    entrypoint:
+      - sh
+      - -c
+      - |
+        sum() { sha256sum /certs/fullchain.crt | cut -d" " -f1; }
+        trojan /config/config.json &
+        pid=$$!
+        trap 'kill $$pid; wait $$pid; exit 0' TERM INT
+        last=$$(sum)
+        while kill -0 $$pid 2>/dev/null; do
+          sleep 600 & wait $$!
+          cur=$$(sum)
+          if [ "$$cur" != "$$last" ]; then kill -HUP $$pid; last=$$cur; fi
+        done
+        wait $$pid
+
+configs:
+  trojan_config:
+    content: |
+      {
+        "run_type": "server",
+        "local_addr": "0.0.0.0",
+        "local_port": ${TROJAN_PORT:-443},
+        "remote_addr": "127.0.0.1",
+        "remote_port": 80,
+        "password": ["${PASSWORD:?请在 .env 中设置 PASSWORD}"],
+        "log_level": 1,
+        "ssl": {
+          "cert": "/certs/fullchain.crt",
+          "key": "/certs/private.key",
+          "sni": "${DOMAIN}",
+          "alpn": ["http/1.1"],
+          "reuse_session": true,
+          "session_ticket": false,
+          "curves": ""
+        },
+        "tcp": {
+          "prefer_ipv4": false,
+          "no_delay": true,
+          "keep_alive": true,
+          "reuse_port": false,
+          "fast_open": false,
+          "fast_open_qlen": 20
+        }
+      }

@@ -27,7 +27,7 @@ cd trojan-compose
 ./setup.sh -d node.example.com -e you@example.com -y
 ```
 
-脚本会依次:检查/安装 Docker、生成 `.env`(随机密码)、检查域名解析和端口占用、在 ufw 已启用时放行 80/443、拉取镜像并启动、最后输出 Clash Verge 配置(同时保存到 `clash.yaml`)。
+脚本会依次:检查/安装 Docker、生成 `.env`(随机密码)、检查域名解析和端口占用、在 ufw 已启用时放行 80/443、开启 BBR 并写入 `/etc/sysctl.d/99-bbr.conf`(开机仍生效)、拉取镜像并启动、最后输出 Clash Verge 配置(同时保存到 `clash.yaml`)。
 
 也可以手动部署:`cp .env.example .env`,编辑后执行 `docker compose up -d`。
 

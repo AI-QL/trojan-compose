@@ -84,6 +84,19 @@ else
   info "ufw 未启用,本机防火墙不会拦截 80/$TROJAN_PORT,无需配置"
 fi
 
+# 5.2 开启 BBR 并持久化(写入 /etc/sysctl.d,重复运行结果相同,不会像追加 sysctl.conf 那样产生重复行)
+# compose 里的 bbr 容器只在运行时设置,不保证重启后的状态,这里写入配置文件让它开机即生效
+if grep -qw bbr /proc/sys/net/ipv4/tcp_available_congestion_control 2>/dev/null || $SUDO modprobe tcp_bbr 2>/dev/null; then
+  printf 'net.core.default_qdisc=fq\nnet.ipv4.tcp_congestion_control=bbr\n' | $SUDO tee /etc/sysctl.d/99-bbr.conf >/dev/null
+  if $SUDO sysctl -p /etc/sysctl.d/99-bbr.conf >/dev/null 2>&1; then
+    info "已开启 BBR 并写入 /etc/sysctl.d/99-bbr.conf(重启后仍生效)"
+  else
+    warn "写入了 BBR 配置,但当前无法应用(容器虚拟化如 OpenVZ/LXC 不支持修改内核参数)"
+  fi
+else
+  warn "当前内核不支持 BBR,已跳过"
+fi
+
 # 5.5 签发前探测 80:证书签发(及续期)由 Let's Encrypt 从公网访问 80,不通会白白消耗失败次数
 # 80 平时没有进程监听,这里临时监听一下再探测。注意:部分云厂商从本机访问自己的公网 IP 不经过安全组,
 # 所以"通"只是大概率没问题;"不通"则基本是安全组或本机防火墙拦了。

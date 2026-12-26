@@ -87,7 +87,12 @@ fi
 # 6. 启动
 info "拉取镜像并启动"
 $DC pull
-$DC up -d
+if ! $DC up -d; then
+  $DC logs --tail 40 acme || true
+  # 停掉容器,避免 acme 反复失败重试触发 Let's Encrypt 的失败次数限制
+  $DC stop
+  die "启动失败(多半是域名解析或 80 端口/安全组未放行)。修复后重新运行 ./setup.sh 即可"
+fi
 
 info "等待证书签发与 trojan 启动(最长 3 分钟)"
 for _ in $(seq 1 36); do

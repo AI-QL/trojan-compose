@@ -31,6 +31,12 @@ cd trojan-compose
 
 也可以手动部署:`cp .env.example .env`,编辑后执行 `docker compose up -d`。
 
+## 失败后重试
+
+如果忘了配 DNS 或云安全组,脚本会停掉容器并退出。修复后直接重新运行 `./setup.sh`:`.env` 和密码会沿用,已有容器会被复用。
+
+注意 Let's Encrypt 对同一域名每小时最多允许 5 次验证失败,不要在没修好之前反复重试。
+
 ## 配置项(`.env`)
 
 | 变量 | 说明 |

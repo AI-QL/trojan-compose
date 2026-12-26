@@ -81,7 +81,40 @@ if command -v ufw >/dev/null && $SUDO ufw status | grep -q "Status: active"; the
   $SUDO ufw allow 80/tcp >/dev/null
   $SUDO ufw allow "$TROJAN_PORT"/tcp >/dev/null
 else
-  warn "ufw 未启用,跳过本机防火墙配置"
+  info "ufw 未启用,本机防火墙不会拦截 80/$TROJAN_PORT,无需配置"
+fi
+
+# 5.5 签发前探测 80:证书签发(及续期)由 Let's Encrypt 从公网访问 80,不通会白白消耗失败次数
+# 80 平时没有进程监听,这里临时监听一下再探测。注意:部分云厂商从本机访问自己的公网 IP 不经过安全组,
+# 所以"通"只是大概率没问题;"不通"则基本是安全组或本机防火墙拦了。
+tcp_probe() { timeout 5 bash -c "exec 3<>/dev/tcp/$1/$2" >/dev/null 2>&1; }
+if [ -n "$PUBLIC_IP" ]; then
+  LISTENER=""
+  if ! $SUDO ss -ltnH "sport = :80" | grep -q .; then
+    if command -v python3 >/dev/null; then
+      $SUDO python3 -c 'import socket,time
+s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+s.bind(("0.0.0.0",80)); s.listen(8); s.settimeout(1); end=time.time()+15
+while time.time()<end:
+    try: s.accept()[0].close()
+    except socket.timeout: pass' &
+      LISTENER=$!
+      sleep 1
+    else
+      warn "未安装 python3,跳过 TCP 80 探测"
+    fi
+  fi
+  if $SUDO ss -ltnH "sport = :80" | grep -q .; then
+    if tcp_probe "$PUBLIC_IP" 80; then
+      info "TCP 80 经公网 IP 自检可连通(证书签发/续期需要它)"
+    else
+      warn "从本机经公网 IP $PUBLIC_IP 无法连接 TCP 80。证书签发需要从公网访问 80,请检查云安全组入站 TCP 80(来源 0.0.0.0/0)"
+      [ -z "$LISTENER" ] || { $SUDO kill "$LISTENER" 2>/dev/null || true; wait "$LISTENER" 2>/dev/null || true; }
+      confirm "80 端口自检不通,继续签发可能失败并消耗 Let's Encrypt 失败次数,仍要继续吗?" || die "请先放行 TCP 80 后重新运行"
+      LISTENER=""
+    fi
+  fi
+  [ -z "$LISTENER" ] || { $SUDO kill "$LISTENER" 2>/dev/null || true; wait "$LISTENER" 2>/dev/null || true; }
 fi
 
 # 6. 启动
@@ -158,5 +191,15 @@ echo "------------------------------------------------------------"
 cat clash.yaml
 echo "------------------------------------------------------------"
 info "把 clash.yaml 下载到本地: scp 用户名@$DOMAIN:$PWD/clash.yaml ./  ,在 Clash Verge「订阅」页新建 Local 配置并粘贴内容"
-warn "请确认云厂商安全组已放行 TCP 80 和 $TROJAN_PORT(ufw 管不到安全组)"
+
+# 8. 连通性自检(从本机访问自己的公网 IP;80 已在启动前探测)
+if [ -n "$PUBLIC_IP" ]; then
+  if tcp_probe "$PUBLIC_IP" "$TROJAN_PORT"; then
+    info "TCP $TROJAN_PORT 经公网 IP 自检可连通(自检可能不经过安全组,若客户端仍连不上,请核对云安全组入站规则)"
+  else
+    warn "从本机经公网 IP $PUBLIC_IP 无法连接 TCP $TROJAN_PORT。请在云控制台安全组放行入站 TCP $TROJAN_PORT(来源 0.0.0.0/0)"
+  fi
+else
+  warn "未能获取本机公网 IP,无法自检,请在云控制台确认安全组已放行 TCP 80 和 $TROJAN_PORT"
+fi
 info "查看日志: $DC logs -f    停止: $DC down"

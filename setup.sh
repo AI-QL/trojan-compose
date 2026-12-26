@@ -18,6 +18,8 @@ done
 info() { printf '\033[1;34m[*]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[!]\033[0m %s\n' "$*"; }
 die()  { printf '\033[1;31m[x]\033[0m %s\n' "$*" >&2; exit 1; }
+# 醒目的分区标题:白字反色块,标明适用的客户端
+banner() { printf '\n\033[1;97;44m %s \033[0m\n' "$*"; }
 confirm() {
   [ "$ASSUME_YES" = 1 ] && return 0
   read -r -p "$1 [y/N] " a; [[ $a =~ ^[Yy]$ ]]
@@ -239,11 +241,12 @@ rules:
   - MATCH,PROXY
 EOT
 
-echo
+banner "💻 电脑端 · Clash Verge"
 info "部署完成。Clash Verge 配置已保存到 $PWD/clash.yaml:"
 echo "------------------------------------------------------------"
 cat clash.yaml
 echo "------------------------------------------------------------"
+banner "💻 电脑端 · Clash Verge(配置在上方,也保存在 $PWD/clash.yaml)"
 info "把 clash.yaml 下载到本地: scp 用户名@$DOMAIN:$PWD/clash.yaml ./  ,在 Clash Verge「订阅」页新建 Local 配置并粘贴内容"
 
 # 7.5 生成 Shadowrocket 等客户端可扫码导入的 trojan:// 链接,并在终端显示二维码
@@ -269,7 +272,7 @@ if ! command -v qrencode >/dev/null; then
     $SUDO apk add qrencode >/dev/null 2>&1 || true
   fi
 fi
-echo
+banner "📱 手机端 · Shadowrocket(小火箭)等"
 info "Shadowrocket 导入链接(含密码,请勿外传):"
 echo "$TROJAN_URI"
 if command -v qrencode >/dev/null; then

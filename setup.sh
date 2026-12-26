@@ -205,6 +205,39 @@ cat clash.yaml
 echo "------------------------------------------------------------"
 info "把 clash.yaml 下载到本地: scp 用户名@$DOMAIN:$PWD/clash.yaml ./  ,在 Clash Verge「订阅」页新建 Local 配置并粘贴内容"
 
+# 7.5 生成 Shadowrocket 等客户端可扫码导入的 trojan:// 链接,并在终端显示二维码
+urlencode() {
+  local LC_ALL=C
+  local s=$1 i c out=""
+  for ((i=0; i<${#s}; i++)); do
+    c=${s:i:1}
+    case $c in [A-Za-z0-9._~-]) out+=$c ;; *) out+=$(printf '%%%02X' "'$c") ;; esac
+  done
+  printf '%s' "$out"
+}
+TROJAN_URI="trojan://$(urlencode "$PASSWORD")@$DOMAIN:$TROJAN_PORT?sni=$DOMAIN#$(urlencode "trojan-$DOMAIN")"
+if ! command -v qrencode >/dev/null; then
+  if command -v apt-get >/dev/null; then
+    info "安装 qrencode 以便在终端显示二维码"
+    $SUDO apt-get install -y qrencode >/dev/null 2>&1 || true
+  elif command -v dnf >/dev/null; then
+    $SUDO dnf install -y qrencode >/dev/null 2>&1 || true
+  elif command -v yum >/dev/null; then
+    $SUDO yum install -y qrencode >/dev/null 2>&1 || true
+  elif command -v apk >/dev/null; then
+    $SUDO apk add qrencode >/dev/null 2>&1 || true
+  fi
+fi
+echo
+info "Shadowrocket 导入链接(含密码,请勿外传):"
+echo "$TROJAN_URI"
+if command -v qrencode >/dev/null; then
+  info "用 Shadowrocket 扫描下方二维码添加节点:"
+  qrencode -t ANSIUTF8 -m 2 "$TROJAN_URI"
+else
+  warn "未能安装 qrencode,无法显示二维码。可手动安装后执行: qrencode -t ANSIUTF8 '<上面的链接>'"
+fi
+
 # 8. 连通性自检(从本机访问自己的公网 IP;80 已在启动前探测)
 if [ -n "$PUBLIC_IP" ]; then
   if tcp_probe "$PUBLIC_IP" "$TROJAN_PORT"; then

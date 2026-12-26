@@ -56,6 +56,38 @@ Shadowrocket 原生支持 Trojan。`setup.sh` 部署完成后会在终端打印 
 
 把 `clash.yaml` 下载到本地(`scp 用户名@域名:/路径/clash.yaml ./`),在 Clash Verge 的"订阅"页新建 Local 配置并粘贴内容。
 
+配置同时包含白名单和黑名单:
+
+- 直连名单(`direct-self`、`direct-cn-services`)以及 `GEOIP,CN`:国内服务直连。
+- `streaming` 规则集:海外流媒体走 `Streaming` 策略组,默认跟随 `PROXY`,可在界面单独切换。
+- 其余流量走 `PROXY`。
+
+规则自上而下匹配,国内服务规则必须放在 `streaming` 之前。增删域名直接编辑 `rule-providers` 下的 `payload`。
+
+### 本地 HTTP / SOCKS5 代理
+
+服务端只提供 Trojan 协议,不提供 HTTP 或 SOCKS5。需要这两种代理时,用 Clash 在本机开放:`clash.yaml` 里的 `mixed-port: 7897` 同时监听 HTTP 和 SOCKS5,两种协议共用这一个端口。
+
+| 协议 | 地址 |
+| --- | --- |
+| HTTP | `http://127.0.0.1:7897` |
+| SOCKS5 | `socks5://127.0.0.1:7897` |
+
+终端、浏览器等不支持 Trojan 的软件填上面的地址即可。流量先经过 Clash 的分流规则,再通过 Trojan 连到服务器。
+
+```bash
+# 终端临时使用
+export http_proxy=http://127.0.0.1:7897 https_proxy=http://127.0.0.1:7897
+# 或者让 curl 走 SOCKS5
+curl -x socks5h://127.0.0.1:7897 https://example.com
+```
+
+注意:
+
+- `allow-lan: false` 表示只有本机能用。要让局域网内其他设备使用,改为 `true`,并把这些设备的代理地址换成本机局域网 IP。开启后同一网络内的人都能连,请只在可信网络中使用。
+- 端口号被占用时,改 `mixed-port`;Clash Verge 的"设置"里也能修改。
+- 不建议在服务器上另开 HTTP 或 SOCKS5 代理:它们没有加密,或只靠明文账号认证,暴露在公网容易被扫描滥用。
+
 ## 防火墙说明
 
 流量要经过两层防火墙,两层都放行才能连通:

@@ -173,12 +173,20 @@ proxy-groups:
       - trojan-node
       - DIRECT
 
+  - name: Streaming
+    type: select
+    proxies:
+      - PROXY
+      - trojan-node
+      - DIRECT
+
 rule-providers:
   direct-self:
     type: inline
     behavior: domain
     payload:
       - "+.$DOMAIN"
+
   direct-cn-services:
     type: inline
     behavior: domain
@@ -189,12 +197,45 @@ rule-providers:
       - "+.baidu.com"
       - "+.aliyun.com"
       - "+.bilibili.com"
+      - "+.bilivideo.com"
+      - "+.biliapi.net"
+      - "+.iqiyi.com"
+      - "+.youku.com"
+      - "+.mgtv.com"
 
+  streaming:
+    type: inline
+    behavior: domain
+    payload:
+      - "+.netflix.com"
+      - "+.nflxvideo.net"
+      - "+.nflximg.net"
+      - "+.nflxso.net"
+      - "+.disneyplus.com"
+      - "+.disney-plus.net"
+      - "+.dssott.com"
+      - "+.hbomax.com"
+      - "+.max.com"
+      - "+.hulu.com"
+      - "+.huluim.com"
+      - "+.primevideo.com"
+      - "+.aiv-cdn.net"
+      - "+.youtube.com"
+      - "+.googlevideo.com"
+      - "+.ytimg.com"
+
+# 规则自上而下,首条匹配生效
 rules:
+  # 1) 自建域名直连
   - RULE-SET,direct-self,DIRECT
+  # 2) 国内服务/流媒体直连(必须先于 streaming)
   - RULE-SET,direct-cn-services,DIRECT
+  # 3) 海外流媒体走 Streaming 组
+  - RULE-SET,streaming,Streaming
+  # 4) 局域网、国内 IP 直连
   - GEOIP,LAN,DIRECT
   - GEOIP,CN,DIRECT
+  # 5) 其余走代理
   - MATCH,PROXY
 EOT
 
